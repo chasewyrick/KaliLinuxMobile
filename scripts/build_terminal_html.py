@@ -76,6 +76,7 @@ APP_JS = r"""
   var gotExit = false;
   var hadError = false;
   var resizeTimer = null;
+  var connectTimer = null;
 
   var theme = {
     background: '#070B11',
@@ -181,6 +182,8 @@ APP_JS = r"""
   }
 
   function closeSocket() {
+    clearTimeout(connectTimer);
+    connectTimer = null;
     if (!socket) return;
     var old = socket;
     socket = null;
@@ -224,8 +227,24 @@ APP_JS = r"""
     ws.binaryType = 'arraybuffer';
     socket = ws;
 
+    clearTimeout(connectTimer);
+    connectTimer = setTimeout(function () {
+      if (seq !== connectSeq || socket !== ws) return;
+      if (ws.readyState === 0) {
+        hadError = true;
+        try {
+          ws.close();
+        } catch (error) {
+          /* Ignore close errors. */
+        }
+        notify('error', 'The terminal connection timed out. Tap Reconnect to try again.');
+      }
+    }, 9000);
+
     ws.onopen = function () {
       if (seq !== connectSeq || socket !== ws) return;
+      clearTimeout(connectTimer);
+      connectTimer = null;
       scheduleFit();
       notify('ready', '');
     };
@@ -272,12 +291,16 @@ APP_JS = r"""
 
     ws.onerror = function () {
       if (seq !== connectSeq || socket !== ws) return;
+      clearTimeout(connectTimer);
+      connectTimer = null;
       hadError = true;
       notify('error', 'Could not open the terminal stream. Check that the Kali bridge is reachable, then tap Reconnect.');
     };
 
     ws.onclose = function () {
       if (seq !== connectSeq || socket !== ws) return;
+      clearTimeout(connectTimer);
+      connectTimer = null;
       if (gotExit || hadError) return;
       notify('closed', 'The terminal connection closed. Tap Reconnect to start a new shell.');
       if (term) {

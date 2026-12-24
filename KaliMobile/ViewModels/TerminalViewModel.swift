@@ -2,6 +2,7 @@ import Foundation
 import Combine
 import WebKit
 import UIKit
+import os
 
 enum TerminalConnectionState: Equatable {
     case idle
@@ -57,6 +58,8 @@ final class TerminalViewModel: NSObject, ObservableObject {
     @Published var state: TerminalConnectionState = .idle
     @Published var shellDescription: String?
 
+    private let logger = Logger(subsystem: "com.chasewyrick.kalilinuxmobile", category: "terminal")
+
     private(set) weak var webView: WKWebView?
     private var isWebViewLoaded = false
     private var pendingClient: KaliAPIClient?
@@ -65,6 +68,7 @@ final class TerminalViewModel: NSObject, ObservableObject {
     private var connectGeneration = 0
     private var pendingRequest: TerminalRequest?
     private var deliveredRequestID: UUID?
+    private var watchdogTask: Task<Void, Never>?
 
     // MARK: Connection lifecycle
 
@@ -77,6 +81,7 @@ final class TerminalViewModel: NSObject, ObservableObject {
             return
         }
 
+        cancelWatchdog()
         activeIdentity = identity
         pendingClient = client
         connectGeneration += 1
@@ -86,20 +91,27 @@ final class TerminalViewModel: NSObject, ObservableObject {
 
         guard isWebViewLoaded, webView != nil else {
             pendingStart = (client, generation)
+            startWatchdog(generation: generation)
+            logger.info("attach: waiting for the embedded terminal page to finish loading")
             return
         }
         pendingStart = nil
+        startWatchdog(generation: generation)
+        logger.info("attach: starting ticket request on loaded terminal page")
         Task { await openConnection(client: client, generation: generation) }
     }
 
     /// Forces a new ticket and WebSocket connection.
     func reconnect(client: KaliAPIClient) {
+        logger.info("reconnect requested by user")
+        cancelWatchdog()
         activeIdentity = nil
         attach(client: client)
     }
 
     /// Tears down the terminal when the app disconnects from the bridge.
     func reset() {
+        cancelWatchdog()
         connectGeneration += 1
         pendingClient = nil
         pendingStart = nil
@@ -120,6 +132,7 @@ final class TerminalViewModel: NSObject, ObservableObject {
 
     func webViewDidLoad() {
         isWebViewLoaded = true
+        logger.info("embedded terminal page finished loading; pending start: \(self.pendingStart != nil, privacy: .public)")
         if let start = pendingStart {
             pendingStart = nil
             Task { await openConnection(client: start.client, generation: start.generation) }
@@ -127,38 +140,53 @@ final class TerminalViewModel: NSObject, ObservableObject {
     }
 
     func webViewDidDetach() {
+        cancelWatchdog()
         webView = nil
         isWebViewLoaded = false
         pendingStart = nil
         if state.isActive {
             state = .idle
         }
+        logger.info("embedded terminal view detached")
     }
 
     private func openConnection(client: KaliAPIClient, generation: Int) async {
         do {
+            logger.info("requesting a one-time terminal ticket")
             let ticket = try await client.createTerminalTicket()
-            guard generation == connectGeneration, let webView else { return }
+            guard generation == connectGeneration, let webView else {
+                logger.info("ignoring stale terminal ticket result")
+                return
+            }
             guard let url = client.websocketURL(ticket: ticket.ticket) else {
+                cancelWatchdog()
                 state = .failed("Could not build the terminal WebSocket address.")
                 return
             }
             let payload: [String: Any] = ["url": url.absoluteString]
             let data = try JSONSerialization.data(withJSONObject: payload)
             let json = String(data: data, encoding: .utf8) ?? "{}"
+            logger.info("ticket received; asking xterm.js to open the WebSocket")
             do {
                 _ = try await webView.evaluateJavaScript("window.kaliConnect(\(json));")
+                logger.info("kaliConnect evaluated")
             } catch {
                 guard generation == connectGeneration else { return }
+                cancelWatchdog()
+                logger.error("kaliConnect failed: \(error.localizedDescription, privacy: .public)")
                 state = .failed("The embedded terminal could not start: \(error.localizedDescription)")
             }
         } catch is CancellationError {
             return
         } catch let error as KaliAPIError {
             guard generation == connectGeneration else { return }
+            cancelWatchdog()
+            logger.error("terminal ticket failed: \(error.localizedDescription, privacy: .public)")
             state = .failed(error.errorDescription ?? "Could not open a terminal session.")
         } catch {
             guard generation == connectGeneration else { return }
+            cancelWatchdog()
+            logger.error("terminal setup failed: \(error.localizedDescription, privacy: .public)")
             state = .failed(error.localizedDescription)
         }
     }
@@ -215,26 +243,49 @@ final class TerminalViewModel: NSObject, ObservableObject {
 
     private func handleJavaScriptEvent(type: String, status: String?, message: String?) {
         guard type == "status" else { return }
+        logger.info("xterm status event: \(status ?? "nil", privacy: .public)")
         switch status {
         case "connecting":
             if !state.isReady {
                 state = .connecting
             }
         case "ready":
+            cancelWatchdog()
             state = .ready
             if let message, !message.isEmpty {
                 shellDescription = message
             }
             flushPendingRequest()
         case "closed":
+            cancelWatchdog()
             state = .closed(message)
             pendingRequest = nil
         case "error":
-            state = .failed(message?.isEmpty == false ? message! : "The terminal connection failed.")
+            cancelWatchdog()
+            let text = message?.isEmpty == false ? message! : "The terminal connection failed."
+            logger.error("xterm reported an error: \(text, privacy: .public)")
+            state = .failed(text)
             pendingRequest = nil
         default:
             break
         }
+    }
+
+    private func startWatchdog(generation: Int) {
+        cancelWatchdog()
+        watchdogTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 12_000_000_000)
+            guard !Task.isCancelled, let self, generation == self.connectGeneration else { return }
+            if self.state.isConnecting {
+                self.logger.error("terminal watchdog fired: still connecting after 12 seconds")
+                self.state = .failed("The terminal did not become ready in time. Tap Reconnect to try again.")
+            }
+        }
+    }
+
+    private func cancelWatchdog() {
+        watchdogTask?.cancel()
+        watchdogTask = nil
     }
 
     private func callJavaScript(_ script: String) {

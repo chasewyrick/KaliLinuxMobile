@@ -108,7 +108,11 @@ final class AppViewModel: ObservableObject {
 #endif
 
         let defaults = UserDefaults.standard
+#if DEBUG
         let accepted = uiTestAcceptOnly ? true : defaults.bool(forKey: StorageKeys.accepted)
+#else
+        let accepted = defaults.bool(forKey: StorageKeys.accepted)
+#endif
 
         var loadedProfiles: [ServerProfile] = []
         var loadError: String?
