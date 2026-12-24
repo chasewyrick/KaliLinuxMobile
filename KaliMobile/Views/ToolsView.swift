@@ -48,7 +48,7 @@ struct ToolsView: View {
         ZStack {
             KaliBackground()
             ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
+                LazyVStack(alignment: .leading, spacing: 16) {
                     header
                     searchField
                     categoryStrip
