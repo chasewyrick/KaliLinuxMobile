@@ -146,7 +146,12 @@ final class TerminalViewModel: NSObject, ObservableObject {
             let payload: [String: Any] = ["url": url.absoluteString]
             let data = try JSONSerialization.data(withJSONObject: payload)
             let json = String(data: data, encoding: .utf8) ?? "{}"
-            webView.evaluateJavaScript("window.kaliConnect(\(json));", completionHandler: nil)
+            do {
+                _ = try await webView.evaluateJavaScript("window.kaliConnect(\(json));")
+            } catch {
+                guard generation == connectGeneration else { return }
+                state = .failed("The embedded terminal could not start: \(error.localizedDescription)")
+            }
         } catch is CancellationError {
             return
         } catch let error as KaliAPIError {
