@@ -64,6 +64,15 @@ if IS_POSIX:
     import struct
     import termios
 
+# Optional ConPTY support when the bridge is hosted on Windows (development
+# convenience). On Kali/Linux the POSIX PTY path is always used.
+WINPTY = None
+if os.name == "nt":
+    try:
+        import winpty as WINPTY  # type: ignore[no-redef]
+    except Exception:  # pragma: no cover - depends on optional package
+        WINPTY = None
+
 log = logging.getLogger("kali-mobile")
 
 
@@ -353,7 +362,7 @@ async def status(request: web.Request) -> web.Response:
         return _unauthorized()
 
     os_release = _read_os_release()
-    pretty = os_release.get("PRETTY_NAME") or platform.platform()
+    pretty = os_release.get("PRETTY_NAME") or f"{platform.system()} {platform.release()}".strip()
     return web.json_response(
         {
             "hostname": socket.gethostname(),
@@ -654,8 +663,101 @@ class PosixPtySession:
         self.pid = None
 
 
+class WindowsPtySession:
+    """ConPTY-backed interactive terminal for Windows hosts (via pywinpty).
+
+    This is a convenience for running the bridge on a Windows PC. It gives the
+    iOS app a real terminal, but it runs Windows shells and whatever tools are
+    installed on Windows, not Kali Linux tools. Use the Docker container or a
+    Kali host for the full Kali toolset.
+    """
+
+    def __init__(self, state: BridgeState):
+        self.state = state
+        self.pty = None
+        self.pid: int | None = None
+        self.exit_code: int | None = None
+
+    async def start(self) -> None:
+        if WINPTY is None:
+            raise RuntimeError("pywinpty is not installed")
+        self.pty = WINPTY.PTY(80, 24)
+        shell = self.state.shell or _default_shell()
+        cmdline = None
+        shell_name = os.path.basename(shell).lower()
+        if shell_name.startswith("powershell") or shell_name.startswith("pwsh"):
+            cmdline = "-NoLogo"
+        await asyncio.to_thread(self.pty.spawn, shell, cmdline, self.state.home)
+        self.pid = int(self.pty.pid)
+
+    async def read(self) -> bytes | None:
+        if self.pty is None:
+            return None
+        while True:
+            try:
+                chunk = await asyncio.to_thread(self.pty.read, True)
+            except Exception:
+                return None
+            if chunk:
+                return chunk.encode("utf-8", errors="replace")
+            try:
+                if not self.pty.isalive():
+                    return None
+            except Exception:
+                return None
+
+    async def write(self, data: bytes) -> None:
+        if self.pty is None:
+            raise OSError("terminal is closed")
+        text = data.decode("utf-8", errors="replace")
+        if not text:
+            return
+        try:
+            await asyncio.to_thread(self.pty.write, text)
+        except Exception as exc:
+            raise OSError(str(exc)) from exc
+
+    def resize(self, rows: int, cols: int) -> None:
+        if self.pty is None:
+            return
+        with contextlib.suppress(Exception):
+            self.pty.set_size(cols, rows)
+
+    async def wait(self) -> int:
+        if self.pty is None:
+            return self.exit_code if self.exit_code is not None else -1
+        for _ in range(100):
+            try:
+                if not self.pty.isalive():
+                    status = self.pty.get_exitstatus()
+                    self.exit_code = int(status) if status is not None else -1
+                    return self.exit_code
+            except Exception:
+                break
+            await asyncio.sleep(0.02)
+        return self.exit_code if self.exit_code is not None else -1
+
+    async def terminate(self) -> None:
+        pty_session = self.pty
+        self.pty = None
+        if pty_session is None:
+            return
+        with contextlib.suppress(Exception):
+            pty_session.cancel_io()
+        if self.pid:
+            with contextlib.suppress(Exception):
+                await asyncio.to_thread(
+                    subprocess.run,
+                    ["taskkill", "/PID", str(self.pid), "/T", "/F"],
+                    capture_output=True,
+                    timeout=5,
+                    check=False,
+                )
+        self.pid = None
+
+
 class PipeSession:
-    """Fallback used only when developing the bridge on Windows.
+    """Fallback used when pywinpty is unavailable on Windows.
 
     It is not a real PTY, so full-screen curses tools and Ctrl+C will not
     behave like they do on Linux. Production deployments should use Kali.
@@ -719,7 +821,7 @@ class PipeSession:
         self.pid = None
 
 
-async def _pump_output(ws: web.WebSocketResponse, session: PosixPtySession | PipeSession) -> None:
+async def _pump_output(ws: web.WebSocketResponse, session: PosixPtySession | WindowsPtySession | PipeSession) -> None:
     try:
         while True:
             chunk = await session.read()
@@ -736,7 +838,7 @@ async def _pump_output(ws: web.WebSocketResponse, session: PosixPtySession | Pip
                 await ws.close()
 
 
-async def _pump_input(ws: web.WebSocketResponse, session: PosixPtySession | PipeSession) -> None:
+async def _pump_input(ws: web.WebSocketResponse, session: PosixPtySession | WindowsPtySession | PipeSession) -> None:
     async for message in ws:
         if message.type == WSMsgType.TEXT:
             try:
@@ -795,8 +897,13 @@ async def terminal_websocket(request: web.Request) -> web.StreamResponse:
     ws = web.WebSocketResponse(heartbeat=25.0, autoping=True, max_msg_size=128 * 1024)
     await ws.prepare(request)
 
-    session: PosixPtySession | PipeSession
-    session = PosixPtySession(state) if IS_POSIX else PipeSession(state)
+    session: PosixPtySession | WindowsPtySession | PipeSession
+    if IS_POSIX:
+        session = PosixPtySession(state)
+    elif WINPTY is not None:
+        session = WindowsPtySession(state)
+    else:
+        session = PipeSession(state)
     try:
         await session.start()
     except Exception as exc:  # noqa: BLE001 - report startup failure to the client
@@ -812,7 +919,7 @@ async def terminal_websocket(request: web.Request) -> web.StreamResponse:
                 "shell": state.shell,
                 "cwd": state.home,
                 "pid": session.pid,
-                "pty": IS_POSIX,
+                "pty": not isinstance(session, PipeSession),
             }
         )
     )
@@ -916,7 +1023,13 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Token file     {token_path}")
     else:
         print("Token source   KALI_MOBILE_TOKEN environment variable")
-    print("Terminal       " + ("POSIX pseudo-terminal" if IS_POSIX else "Windows pipe fallback (dev only)"))
+    if IS_POSIX:
+        terminal_backend = "POSIX pseudo-terminal"
+    elif WINPTY is not None:
+        terminal_backend = "Windows ConPTY pseudo-terminal (pywinpty)"
+    else:
+        terminal_backend = "Windows pipe fallback (install pywinpty for a real PTY)"
+    print("Terminal       " + terminal_backend)
     print("Add this server URL and the token in Kali Linux Mobile, then connect.")
     sys.stdout.flush()
 

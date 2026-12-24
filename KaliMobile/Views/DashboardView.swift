@@ -579,7 +579,9 @@ struct DashboardView: View {
             }
 
             if installed < total {
-                Text("Need more tools? On Kali run: sudo apt install kali-linux-headless — or install individual packages, then pull to refresh.")
+                Text(status.isKali
+                     ? "Need more tools? On Kali run: sudo apt install kali-linux-headless — or install individual packages, then pull to refresh."
+                     : "This host is not Kali, so most Kali tools are unavailable here. Connect a Kali host or run the Docker container for the full toolset.")
                     .font(.system(size: 11))
                     .foregroundStyle(KaliTheme.textTertiary)
                     .fixedSize(horizontal: false, vertical: true)

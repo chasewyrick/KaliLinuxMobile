@@ -261,6 +261,51 @@ Some tools are interactive (`msfconsole`, `radare2`, `bettercap`, `ssh`,
 `docker compose exec kali sudo gunzip /usr/share/wordlists/rockyou.txt.gz`.
 Install `wordlists` and `seclists` with apt if their directories are missing.
 
+### Preconfigured lab defaults (build-time)
+
+Builds can include one or more lab endpoints and a shared access token so the
+app connects without any typing. Two optional repository secrets control this:
+
+| Secret | Value |
+|---|---|
+| `KALI_DEFAULT_TOKEN` | Access token that the preconfigured bridge(s) use |
+| `KALI_DEFAULT_ENDPOINTS` | JSON array, e.g. `[{"name":"Kali Lab (Tailscale)","host":"http://100.x.y.z:8787"},{"name":"Kali Lab (Wi-Fi)","host":"http://192.168.1.50:8787"}]` |
+
+Behavior:
+
+- On first launch after installing such a build, the endpoints become normal
+  saved servers (Keychain-backed, editable, deletable) with the shared token.
+  The first endpoint is selected automatically and the app tries to connect.
+- If that endpoint is unreachable during launch, the app tries the remaining
+  preconfigured endpoints in order (for example Tailscale → Wi-Fi → Ethernet)
+  and keeps whichever answers. Launch-time health checks time out after 8
+  seconds per endpoint.
+- Seeding is one-time per configuration (tracked by a hash marker), so deleting
+  a preconfigured server is respected.
+- Without those secrets (forks, local builds), the committed
+  `BuildDefaults.generated.swift` is empty and the app starts with no servers,
+  exactly as in the manual setup flow.
+- Because the token is embedded in the signed app for TestFlight testers, treat
+  that build like any credential. Keep the bridge on a private tailnet or
+  trusted LAN, and rotate the token (and update the secret) if a build is shared
+  outside your testers.
+
+### Run the bridge on a Windows PC (optional)
+
+For development or a quick demo host, the bridge also runs on Windows 10/11:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\setup-windows-bridge.ps1
+```
+
+It installs `aiohttp` and `pywinpty` (ConPTY for a real interactive terminal),
+copies the bridge to `%LOCALAPPDATA%\KaliMobile`, creates or keeps
+`%LOCALAPPDATA%\KaliMobile\token`, adds a hidden logon launcher, starts the
+bridge on port 8787, and prints the reachable URLs. This is a **Windows host**:
+the app shows the non-Kali notice, most Kali tools are missing, and tools such
+as Nmap, Metasploit, or wireless utilities are only available if you run them
+on a Kali/Docker host instead.
+
 ---
 
 ## Building the app
@@ -303,27 +348,36 @@ Repository secrets required (Settings → Secrets and variables → Actions):
 | `APPLE_KEY_ID` | Key ID (for example `YF3NHR2LG7`) |
 | `APPLE_ISSUER_ID` | App Store Connect issuer ID (UUID) |
 | `APPLE_TEAM_ID` | Apple Developer Team ID |
+| `KALI_DEFAULT_TOKEN` | Optional — token embedded into preconfigured lab profiles |
+| `KALI_DEFAULT_ENDPOINTS` | Optional — JSON array of preconfigured server names/URLs |
+
+The unsigned **Build IPA** workflow reads the same two optional `KALI_DEFAULT_*`
+secrets, so sideloaded unsigned builds also get the automatic lab profiles.
 
 What the workflow does:
 
 1. Registers `com.chasewyrick.kalilinuxmobile` if it is missing.
 2. Looks up the App Store Connect app record.
-3. Archives and exports an App Store-signed IPA using automatic signing and the
+3. Writes `BuildDefaults.generated.swift` from the optional `KALI_DEFAULT_*`
+   secrets.
+4. Archives and exports an App Store-signed IPA using automatic signing and the
    API key (build number is the current Unix timestamp).
-4. Uploads the IPA with `xcrun altool` and polls App Store Connect until the
+5. Uploads the IPA with `xcrun altool` and polls App Store Connect until the
    build reaches `VALID`.
-5. Uploads the signed IPA and its SHA-256 as the artifact
+6. Uploads the signed IPA and its SHA-256 as the artifact
    **`KaliLinuxMobile-TestFlight-ipa`**.
 
-> **One-time manual step:** App Store Connect does not allow API clients to
-> create the app record itself. Create it once at
+> **One-time app record:** App Store Connect does not allow API clients to
+> create the app record itself. If this bundle ID has no app record in your
+> account yet, create it once at
 > [App Store Connect](https://appstoreconnect.apple.com) → **Apps → + → New App**:
 > platform **iOS**, name **Kali Linux Mobile**, bundle ID
 > **`com.chasewyrick.kalilinuxmobile`**, and any unique SKU (for example
-> `kali-linux-mobile-001`). The first workflow run still builds and uploads the
-> signed IPA artifact; once the app record exists, re-run the workflow (Actions →
-> Upload to TestFlight → Run workflow) and it uploads to TestFlight and waits for
-> processing. Add yourself under TestFlight → Internal Testing to install it.
+> `kali-linux-mobile-001`). The workflow still builds and uploads the signed IPA
+> artifact when the record is missing; after the record exists, re-run it
+> (Actions → Upload to TestFlight → Run workflow) and it uploads to TestFlight
+> and waits for processing. Add yourself under TestFlight → Internal Testing to
+> install it.
 
 Tags matching `v*` also trigger the TestFlight workflow.
 
@@ -348,6 +402,7 @@ KaliLinuxMobile/
 │   ├── terminal.html                # self-contained xterm.js terminal page
 │   ├── PrivacyInfo.xcprivacy        # privacy manifest (UserDefaults CA92.1)
 │   ├── Assets.xcassets/             # app icon, accent color, launch color
+│   ├── Support/BuildDefaults.generated.swift  # CI overwrites with lab defaults
 │   ├── Models/
 │   │   ├── ServerProfile.swift      # normalized bridge profile
 │   │   ├── ServerStatus.swift       # bridge DTOs + display formatters
@@ -376,6 +431,7 @@ KaliLinuxMobile/
 │   └── requirements.txt             # aiohttp
 ├── scripts/
 │   ├── setup-kali.sh                # host installer + systemd user service
+│   ├── setup-windows-bridge.ps1     # optional Windows ConPTY host + autostart
 │   ├── make_ipa.sh                  # local unsigned IPA build
 │   ├── smoke_bridge.sh              # local bridge smoke test wrapper
 │   ├── build_terminal_html.py       # inlines pinned xterm.js into terminal.html
@@ -436,7 +492,9 @@ reader reaches EOF; the bridge terminates the child process group in every case.
   user on a host install, with passwordless sudo in Docker).
 - **Token = command execution.** The bearer token is the only gate for the HTTP
   API; terminal tickets are short-lived and single-use. Keep the token secret
-  and stored only in the app's Keychain and the bridge's token file.
+  and stored only in the app's Keychain and the bridge's token file. If a build
+  embeds `KALI_DEFAULT_TOKEN`, treat that signed app as a credential: anyone who
+  extracts the token and can reach the bridge can run commands.
 - **Transport encryption is your responsibility off-LAN.** On a trusted LAN,
   `http://` + token is convenient. On untrusted networks, use Tailscale (or
   Tailscale Serve HTTPS, or your own TLS reverse proxy that forwards WebSocket

@@ -1,1 +1,2 @@
 aiohttp>=3.9,<4
+pywinpty>=2.0; sys_platform == "win32"

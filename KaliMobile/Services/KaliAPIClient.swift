@@ -67,8 +67,8 @@ struct KaliAPIClient {
 
     // MARK: Endpoints
 
-    func health() async throws -> HealthResponse {
-        try await send(makeRequest(path: "api/v1/health", method: "GET", body: nil))
+    func health(timeout: TimeInterval = 20) async throws -> HealthResponse {
+        try await send(makeRequest(path: "api/v1/health", method: "GET", body: nil, timeout: timeout))
     }
 
     func status() async throws -> ServerStatus {
@@ -112,10 +112,15 @@ struct KaliAPIClient {
         baseURL.appendingPathComponent(path)
     }
 
-    private func makeRequest(path: String, method: String, body: Data?) -> URLRequest {
+    private func makeRequest(
+        path: String,
+        method: String,
+        body: Data?,
+        timeout: TimeInterval = 20
+    ) -> URLRequest {
         var request = URLRequest(url: endpoint(path))
         request.httpMethod = method
-        request.timeoutInterval = 20
+        request.timeoutInterval = timeout
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         if let body {

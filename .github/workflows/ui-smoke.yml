@@ -55,6 +55,40 @@ jobs:
           curl -fsS http://127.0.0.1:8787/
           test -s "$KALI_MOBILE_TOKEN_FILE"
 
+      - name: Write simulator build-time defaults (for the auto-connect screenshot)
+        run: |
+          python3 - <<'PY'
+          import json, os, pathlib
+
+          token = (pathlib.Path(os.environ["RUNNER_TEMP"]) / "kali-test" / "token").read_text(encoding="utf-8").strip()
+          endpoints = [{"name": "Simulator Kali", "host": "http://127.0.0.1:8787"}]
+
+          def lit(value):
+              return json.dumps(value, ensure_ascii=False)
+
+          lines = [
+              "// Generated for the simulator smoke test. Not for release builds.",
+              "enum KaliBuildDefaults {",
+              "    struct Endpoint {",
+              "        let name: String",
+              "        let host: String",
+              "    }",
+              "",
+              "    static let endpoints: [Endpoint] = [",
+          ]
+          for item in endpoints:
+              lines.append("        Endpoint(name: %s, host: %s)," % (lit(item["name"]), lit(item["host"])))
+          lines += [
+              "    ]",
+              "",
+              "    static let accessToken: String = " + lit(token),
+              "}",
+              "",
+          ]
+          pathlib.Path("KaliMobile/Support/BuildDefaults.generated.swift").write_text("\n".join(lines), encoding="utf-8")
+          print("Simulator defaults:", len(endpoints), "endpoint(s); token embedded:", bool(token))
+          PY
+
       - name: Pick an available iPhone simulator
         id: simulator
         run: |
@@ -148,7 +182,14 @@ jobs:
           # 7. Live interactive terminal, with a command injected by the app.
           launch terminal 10 "uname -a; echo; echo 'Kali Linux Mobile :: interactive PTY test'; echo; echo 'hello from xterm.js'" ""
           xcrun simctl io "$UDID" screenshot screenshots/07-terminal.png
+          xcrun simctl terminate "$UDID" com.chasewyrick.kalilinuxmobile >/dev/null 2>&1 || true
+          sleep 1
 
+          # 8. Build-time auto-configuration: no profile env overrides. The app
+          #    seeds its defaults from BuildDefaults.generated.swift and connects.
+          env SIMCTL_CHILD_KALI_UI_TEST_ACCEPT_ONLY="1" xcrun simctl launch "$UDID" com.chasewyrick.kalilinuxmobile >/dev/null
+          sleep 9
+          xcrun simctl io "$UDID" screenshot screenshots/08-autoconfig.png
           xcrun simctl terminate "$UDID" com.chasewyrick.kalilinuxmobile >/dev/null 2>&1 || true
           ls -lh screenshots
 

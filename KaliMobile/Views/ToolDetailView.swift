@@ -161,7 +161,7 @@ struct ToolDetailView: View {
                     Text("\(tool.binary) was not detected on this host")
                         .font(.system(size: 13, weight: .bold, design: .rounded))
                         .foregroundStyle(KaliTheme.textPrimary)
-                    Text("You can still launch the command, but Kali will report \"command not found\" until the package is installed. Try `sudo apt install kali-linux-headless` or install the specific package for \(tool.name).")
+                    Text("You can still launch the command, but Kali will report \"command not found\" until the package is installed. Try: sudo apt install kali-linux-headless — or install the specific package for \(tool.name).")
                         .font(.system(size: 12))
                         .foregroundStyle(KaliTheme.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)

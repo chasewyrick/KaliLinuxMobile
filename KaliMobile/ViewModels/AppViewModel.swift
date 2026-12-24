@@ -1,5 +1,6 @@
 import Foundation
 import Combine
+import CryptoKit
 
 enum AppTab: String, Hashable {
     case dashboard
@@ -82,26 +83,32 @@ final class AppViewModel: ObservableObject {
 
     private var connectGeneration = 0
     private var bootstrapDone = false
+    private var persistenceDisabled = false
 
     // MARK: Init
 
     init() {
 #if DEBUG
-        // Debug-only hook used by the simulator screenshot job. It is compiled
-        // out of Release/TestFlight builds and bypasses the Keychain entirely.
-        if let overrides = Self.uiTestOverrides() {
+        // Debug-only hooks used by the simulator screenshot job. They are
+        // compiled out of Release/TestFlight builds.
+        let debugEnvironment = ProcessInfo.processInfo.environment
+        let uiTestAcceptOnly = debugEnvironment["KALI_UI_TEST_ACCEPT_ONLY"] == "1"
+        if !uiTestAcceptOnly, let overrides = Self.uiTestOverrides() {
             self.authorizationAccepted = overrides.accepted
             self.profiles = overrides.profiles
             self.selectedProfileID = overrides.selectedProfileID
             self.storageError = nil
             self.lastConnectedAt = nil
             self.selectedTab = overrides.tab
+            self.persistenceDisabled = true
             return
         }
+#else
+        let uiTestAcceptOnly = false
 #endif
 
         let defaults = UserDefaults.standard
-        let accepted = defaults.bool(forKey: StorageKeys.accepted)
+        let accepted = uiTestAcceptOnly ? true : defaults.bool(forKey: StorageKeys.accepted)
 
         var loadedProfiles: [ServerProfile] = []
         var loadError: String?
@@ -113,7 +120,7 @@ final class AppViewModel: ObservableObject {
             loadError = "Saved servers could not be loaded: \(error.localizedDescription)"
         }
 
-        let selected: UUID?
+        var selected: UUID?
         if let stored = defaults.string(forKey: StorageKeys.selectedProfile),
            let storedID = UUID(uuidString: stored),
            loadedProfiles.contains(where: { $0.id == storedID }) {
@@ -122,11 +129,44 @@ final class AppViewModel: ObservableObject {
             selected = loadedProfiles.first?.id
         }
 
+        // Builds from CI can embed one or more preconfigured lab endpoints and a
+        // shared access token. On first launch they become normal saved servers
+        // (Keychain-backed, editable, deletable) and the first endpoint is
+        // selected so the app connects automatically.
+        let seed = Self.seedBuildDefaults(profiles: loadedProfiles, defaults: defaults)
+        if seed.changed {
+            loadedProfiles = seed.profiles
+            if selected == nil || !loadedProfiles.contains(where: { $0.id == selected }) {
+                selected = seed.preferredProfileID
+            }
+            if !uiTestAcceptOnly, let data = try? JSONEncoder().encode(loadedProfiles) {
+                do {
+                    try KeychainStore.save(data)
+                } catch {
+                    loadError = "Could not save the preconfigured servers to the Keychain: \(error.localizedDescription)"
+                }
+            }
+            if !uiTestAcceptOnly, let selected {
+                defaults.set(selected.uuidString, forKey: StorageKeys.selectedProfile)
+            }
+        }
+        if !uiTestAcceptOnly, let markerKey = seed.markerKey, loadError == nil {
+            defaults.set(true, forKey: markerKey)
+        }
+
         self.authorizationAccepted = accepted
         self.profiles = loadedProfiles
         self.selectedProfileID = selected
         self.storageError = loadError
         self.lastConnectedAt = loadedProfiles.first(where: { $0.id == selected })?.lastConnectedAt
+        self.persistenceDisabled = uiTestAcceptOnly
+
+#if DEBUG
+        if uiTestAcceptOnly {
+            let tab = AppTab(rawValue: (debugEnvironment["KALI_UI_TEST_TAB"] ?? "dashboard").lowercased()) ?? .dashboard
+            self.selectedTab = tab
+        }
+#endif
     }
 
     // MARK: Derived state
@@ -183,6 +223,23 @@ final class AppViewModel: ObservableObject {
         guard authorizationAccepted, currentProfile != nil else { return }
         await connect()
 
+        // If the selected lab profile is unreachable, try the other
+        // preconfigured endpoints (for example Tailscale -> Wi-Fi -> Ethernet)
+        // and keep whichever one answers.
+        if !isConnected, !KaliBuildDefaults.endpoints.isEmpty {
+            for endpoint in KaliBuildDefaults.endpoints {
+                guard let normalized = ServerProfile.normalizeHost(endpoint.host),
+                      let candidate = profiles.first(where: { $0.normalizedHost == normalized }),
+                      candidate.id != selectedProfileID else {
+                    continue
+                }
+                await connect(to: candidate.id)
+                if isConnected {
+                    break
+                }
+            }
+        }
+
 #if DEBUG
         // Debug-only: optionally queue a command so simulator screenshots can
         // show the live xterm.js PTY session.
@@ -233,7 +290,7 @@ final class AppViewModel: ObservableObject {
         let api = KaliAPIClient(baseURL: baseURL, token: token)
 
         do {
-            _ = try await api.health()
+            _ = try await api.health(timeout: 8)
             let newStatus = try await api.status()
             let tools = try await api.checkTools(binaries: ToolCatalog.binaries)
             guard generation == connectGeneration else { return }
@@ -383,6 +440,7 @@ final class AppViewModel: ObservableObject {
     }
 
     private func persistProfiles() {
+        guard !persistenceDisabled else { return }
         do {
             let data = try JSONEncoder().encode(profiles)
             try KeychainStore.save(data)
@@ -393,11 +451,79 @@ final class AppViewModel: ObservableObject {
     }
 
     private func persistSelection() {
+        guard !persistenceDisabled else { return }
         if let id = selectedProfileID {
             UserDefaults.standard.set(id.uuidString, forKey: StorageKeys.selectedProfile)
         } else {
             UserDefaults.standard.removeObject(forKey: StorageKeys.selectedProfile)
         }
+    }
+
+    // MARK: Build-time lab defaults
+
+    private struct BuildDefaultsSeed {
+        let profiles: [ServerProfile]
+        let changed: Bool
+        let markerKey: String?
+        let preferredProfileID: UUID?
+    }
+
+    /// Adds the endpoints embedded at build time (if any) to the saved profiles.
+    /// A hashed marker in UserDefaults makes this a one-time seed per
+    /// configuration, so deleting a preconfigured server is respected.
+    private static func seedBuildDefaults(
+        profiles: [ServerProfile],
+        defaults: UserDefaults
+    ) -> BuildDefaultsSeed {
+        let token = KaliBuildDefaults.accessToken.trimmingCharacters(in: .whitespacesAndNewlines)
+        let endpoints = KaliBuildDefaults.endpoints
+        guard !token.isEmpty, !endpoints.isEmpty else {
+            return BuildDefaultsSeed(profiles: profiles, changed: false, markerKey: nil, preferredProfileID: nil)
+        }
+
+        let signature = token + "|" + endpoints.map { "\($0.name)=\($0.host)" }.joined(separator: ";")
+        let digest = SHA256.hash(data: Data(signature.utf8))
+            .map { String(format: "%02x", $0) }
+            .joined()
+        let markerKey = "kali.buildDefaultsSeed.v1.\(digest)"
+        if defaults.bool(forKey: markerKey) {
+            return BuildDefaultsSeed(profiles: profiles, changed: false, markerKey: markerKey, preferredProfileID: nil)
+        }
+
+        var updated = profiles
+        var preferred: UUID?
+
+        for endpoint in endpoints {
+            guard let normalized = ServerProfile.normalizeHost(endpoint.host) else { continue }
+            if let index = updated.firstIndex(where: { $0.normalizedHost == normalized }) {
+                if updated[index].name == endpoint.name {
+                    if updated[index].token != token {
+                        updated[index].token = token
+                    }
+                    if preferred == nil {
+                        preferred = updated[index].id
+                    }
+                }
+            } else {
+                let profile = ServerProfile(
+                    name: endpoint.name,
+                    host: normalized,
+                    token: token,
+                    note: "Preconfigured lab endpoint"
+                )
+                updated.append(profile)
+                if preferred == nil {
+                    preferred = profile.id
+                }
+            }
+        }
+
+        return BuildDefaultsSeed(
+            profiles: updated,
+            changed: updated != profiles,
+            markerKey: markerKey,
+            preferredProfileID: preferred
+        )
     }
 }
 

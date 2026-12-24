@@ -197,9 +197,10 @@ final class TerminalViewModel: NSObject, ObservableObject {
 
     private func sendCommand(_ command: String) {
         // In a terminal, Enter is a carriage return. The PTY line discipline
-        // converts it to a newline for the shell.
+        // converts it to a newline for the shell. Don't grab keyboard focus
+        // here: tool output should stay visible until the user taps the
+        // terminal (or the keyboard button) to type.
         sendKey(command + "\r")
-        focus()
     }
 
     private func flushPendingRequest() {
