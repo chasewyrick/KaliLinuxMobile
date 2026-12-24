@@ -1,0 +1,30 @@
+# Keep the Docker build context small and free of local/secret material.
+# Only the Dockerfile, bridge runtime files and install-kali-deps.sh are needed.
+.git
+.gitignore
+.gitattributes
+.dockerignore
+.github
+build
+DerivedData
+__pycache__
+*.pyc
+*.ipa
+*.p12
+*.p8
+*.mobileprovision
+*.xcuserstate
+xcuserdata
+.env
+*.token
+KaliMobile
+KaliMobile.xcodeproj
+Config
+docs
+screenshots
+scripts/*
+!scripts/install-kali-deps.sh
+!scripts/check-kali-tools.sh
+README.md
+THIRD_PARTY_NOTICES.md
+docker-compose.yml

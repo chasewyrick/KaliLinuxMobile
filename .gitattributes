@@ -1,0 +1,36 @@
+# Normalize text files to LF in the repository and working tree. Shell scripts
+# must stay LF so they execute inside Linux/Kali and Docker on every platform.
+* text=auto eol=lf
+
+*.sh text eol=lf
+Dockerfile text eol=lf
+docker-compose.yml text eol=lf
+entrypoint.sh text eol=lf
+requirements.txt text eol=lf
+*.py text eol=lf
+*.swift text eol=lf
+*.html text eol=lf
+*.md text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+*.json text eol=lf
+*.plist text eol=lf
+*.xcprivacy text eol=lf
+*.pbxproj text eol=lf
+*.xcscheme text eol=lf
+
+# Batch scripts need CRLF if any are ever added; PowerShell handles LF fine.
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+# Binary assets must not be converted.
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.ipa binary
+*.zip binary
+*.p8 binary
+*.p12 binary
+*.mobileprovision binary

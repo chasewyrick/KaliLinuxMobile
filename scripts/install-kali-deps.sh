@@ -181,7 +181,7 @@ REQUIRED_TOOLS=(
     whatweb nikto gobuster ffuf feroxbuster dirb sqlmap wpscan nuclei httpx-toolkit
     hydra medusa john hashcat crunch cewl fcrackzip
     metasploit-framework exploitdb
-    enum4linux-ng smbclient netexec bloodhound.py evil-winrm python3-impacket
+    enum4linux-ng smbclient netexec bloodhound.py ldap-utils evil-winrm python3-impacket
     tcpdump tshark bettercap responder ettercap-text-only macchanger
     aircrack-ng reaver
     binwalk foremost libimage-exiftool-perl steghide sleuthkit
@@ -294,7 +294,9 @@ if [[ "$IS_KALI" -eq 1 ]]; then
     echo " Tool check:"
     for tool in nmap msfconsole searchsploit sqlmap hydra medusa john hashcat \
                 ffuf gobuster feroxbuster nikto wpscan nuclei httpx \
-                tshark tcpdump bettercap responder aircrack-ng binwalk radare2; do
+                tshark tcpdump bettercap responder ettercap aircrack-ng \
+                ldapsearch bloodhound-python enum4linux-ng netexec \
+                binwalk radare2; do
         if command -v "$tool" >/dev/null 2>&1; then
             printf '   [ok]      %s\n' "$tool"
         else

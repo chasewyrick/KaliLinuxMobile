@@ -187,7 +187,8 @@ default build installs:
   `sqlmap`, `wpscan`, `nuclei`, `httpx-toolkit`, `hydra`, `medusa`, `john`,
   `hashcat`, `crunch`, `cewl`, `fcrackzip`, `metasploit-framework` (`msfconsole`
   and `msfvenom`), `exploitdb` (`searchsploit`), `enum4linux-ng`, `smbclient`,
-  `netexec`, `bloodhound.py`, `evil-winrm`, `python3-impacket`, `tcpdump`,
+  `netexec`, `bloodhound.py`, `ldap-utils` (`ldapsearch`), `evil-winrm`,
+  `python3-impacket`, `tcpdump`,
   `tshark`, `bettercap`, `responder`, `ettercap-text-only`, `macchanger`,
   `aircrack-ng` (`airmon-ng`, `airodump-ng`, `aircrack-ng`), `reaver`, `binwalk`,
   `foremost`, `libimage-exiftool-perl` (`exiftool`), `steghide`, `sleuthkit`
@@ -221,6 +222,9 @@ Build-time controls (Dockerfile / Compose):
 | `KALI_REQUIRED_PACKAGES` | 57 explicit tool/wordlist packages | Set to empty only for a minimal bridge |
 | `KALI_LIBRARY_PACKAGES` | 45 Python/build/runtime packages | Set to `python3 python3-aiohttp python3-pip ca-certificates` only for a minimal bridge |
 
+Copy `.env.example` to `.env` to set any of these (plus `KALI_MOBILE_PORT`)
+for `docker compose` without long command lines.
+
 The same dependency installer works on a running container or host:
 
 ```bash
@@ -230,7 +234,20 @@ docker compose exec kali sudo bash /opt/kali-mobile/install-kali-deps.sh --profi
 # Or add optional toolchains/extras to the running container
 docker compose exec kali sudo bash /opt/kali-mobile/install-kali-deps.sh --profile core \
   --extras "golang-go cargo default-jre-headless"
+
+# Verify every catalog binary, wordlist and Python library (exit 0 = all present)
+docker compose exec kali /opt/kali-mobile/check-kali-tools.sh
 ```
+
+On a Kali host, the same checker lives at `scripts/check-kali-tools.sh`:
+
+```bash
+bash scripts/check-kali-tools.sh
+```
+
+It checks all 61 catalog binaries, the default wordlists/seclists files and the
+14 Python security modules, then exits non-zero with install hints if anything
+is missing.
 
 `nikto` and `wpscan` come from Kali's `non-free` component, which is enabled in
 the official image and default Kali apt sources. Packages were checked against
@@ -536,14 +553,18 @@ KaliLinuxMobile/
 │   └── requirements.txt             # aiohttp
 ├── scripts/
 │   ├── install-kali-deps.sh         # tools, libraries, Python libs, wordlists
+│   ├── check-kali-tools.sh          # verifies every catalog binary/wordlist/lib
 │   ├── setup-kali.sh                # host installer + systemd user service
 │   ├── setup-windows-bridge.ps1     # optional Windows ConPTY host + autostart
 │   ├── make_ipa.sh                  # local unsigned IPA build
 │   ├── smoke_bridge.sh              # local bridge smoke test wrapper
 │   ├── build_terminal_html.py       # inlines pinned xterm.js into terminal.html
-│   ├── generate_icon.py             # regenerates AppIcon.png with Pillow
+│   ├── generate_icon.py             # re-encodes icon_master.png into AppIcon.png
+│   ├── icon_master.png              # approved 1024x1024 icon master artwork
 │   └── vendor/                      # pinned xterm.js 5.3.0 + addon-fit 0.8.0
 ├── Dockerfile, docker-compose.yml   # Kali rolling host container
+├── .env.example                     # optional Compose settings template
+├── .dockerignore, .gitattributes    # lean/safe context + consistent LF scripts
 ├── .github/workflows/
 │   ├── build-ipa.yml                # unsigned IPA artifact
 │   ├── testflight.yml               # signed TestFlight upload
@@ -639,7 +660,9 @@ reader reaches EOF; the bridge terminates the child process group in every case.
   simulator/bridge logs.
 - `python3 scripts/build_terminal_html.py` regenerates `terminal.html` from the
   vendored xterm.js files.
-- `python3 scripts/generate_icon.py` regenerates the app icon.
+- `python3 scripts/generate_icon.py` re-encodes the approved master artwork
+  (`scripts/icon_master.png`) into an opaque 1024×1024 `AppIcon.png` without
+  changing its pixels.
 
 ---
 

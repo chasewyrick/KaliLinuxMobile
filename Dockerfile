@@ -43,7 +43,7 @@ ARG KALI_LIBRARY_PACKAGES="python3 python3-aiohttp python3-pip python3-venv pipx
 
 # Explicit binary packages for every tool profile in KaliMobile/Models/ToolCatalog.swift,
 # plus wordlists used as defaults (rockyou, dirb common, seclists).
-ARG KALI_REQUIRED_PACKAGES="bind9-dnsutils whois dnsrecon theharvester amass sublist3r fierce netdiscover netcat-openbsd socat openssh-client openssl iputils-ping traceroute whatweb nikto gobuster ffuf feroxbuster dirb sqlmap wpscan nuclei httpx-toolkit hydra medusa john hashcat crunch cewl fcrackzip metasploit-framework exploitdb enum4linux-ng smbclient netexec bloodhound.py evil-winrm python3-impacket tcpdump tshark bettercap responder ettercap-text-only macchanger aircrack-ng reaver binwalk foremost libimage-exiftool-perl steghide sleuthkit radare2 binutils seclists wordlists dirb"
+ARG KALI_REQUIRED_PACKAGES="bind9-dnsutils whois dnsrecon theharvester amass sublist3r fierce netdiscover netcat-openbsd socat openssh-client openssl iputils-ping traceroute whatweb nikto gobuster ffuf feroxbuster dirb sqlmap wpscan nuclei httpx-toolkit hydra medusa john hashcat crunch cewl fcrackzip metasploit-framework exploitdb enum4linux-ng smbclient netexec bloodhound.py ldap-utils evil-winrm python3-impacket tcpdump tshark bettercap responder ettercap-text-only macchanger aircrack-ng reaver binwalk foremost libimage-exiftool-perl steghide sleuthkit radare2 binutils seclists wordlists dirb"
 
 ENV DEBIAN_FRONTEND=noninteractive \
     LANG=C.UTF-8 \
@@ -76,7 +76,12 @@ RUN useradd --create-home --shell /bin/bash --groups sudo kali \
 COPY bridge/kali_bridge.py /opt/kali-mobile/kali_bridge.py
 COPY bridge/entrypoint.sh /usr/local/bin/kali-mobile-entrypoint
 COPY scripts/install-kali-deps.sh /opt/kali-mobile/install-kali-deps.sh
-RUN chmod 0755 /usr/local/bin/kali-mobile-entrypoint /opt/kali-mobile/install-kali-deps.sh \
+COPY scripts/check-kali-tools.sh /opt/kali-mobile/check-kali-tools.sh
+# Normalize CRLF in case the build context came from a Windows checkout, then
+# make the entrypoint and helpers executable by root and readable by kali.
+RUN sed -i 's/\r$//' /usr/local/bin/kali-mobile-entrypoint /opt/kali-mobile/install-kali-deps.sh /opt/kali-mobile/check-kali-tools.sh /opt/kali-mobile/kali_bridge.py \
+    && chmod 0755 /usr/local/bin/kali-mobile-entrypoint /opt/kali-mobile/install-kali-deps.sh /opt/kali-mobile/check-kali-tools.sh \
+    && chmod 0644 /opt/kali-mobile/kali_bridge.py \
     && chown -R kali:kali /opt/kali-mobile
 
 USER kali
