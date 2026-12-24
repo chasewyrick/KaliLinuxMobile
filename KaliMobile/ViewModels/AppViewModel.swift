@@ -227,21 +227,14 @@ final class AppViewModel: ObservableObject {
         guard authorizationAccepted, currentProfile != nil else { return }
         await connect()
 
-        // If the selected lab profile is unreachable, try the other
-        // preconfigured endpoints (for example Tailscale -> Wi-Fi -> Ethernet)
-        // and keep whichever one answers.
-        if !isConnected, !KaliBuildDefaults.endpoints.isEmpty {
-            for endpoint in KaliBuildDefaults.endpoints {
-                guard let normalized = ServerProfile.normalizeHost(endpoint.host),
-                      let candidate = profiles.first(where: { $0.normalizedHost == normalized }),
-                      candidate.id != selectedProfileID else {
-                    continue
-                }
-                await connect(to: candidate.id)
-                if isConnected {
-                    break
-                }
-            }
+        // If the selected lab profile is unreachable, probe the other
+        // preconfigured endpoints (for example Wi-Fi and Ethernet when
+        // Tailscale is off) concurrently and connect to the first one that
+        // answers. This keeps failover quick instead of waiting on each
+        // unreachable address in turn.
+        if !isConnected, !KaliBuildDefaults.endpoints.isEmpty,
+           let fallback = await findReachableFallbackProfile() {
+            await connect(to: fallback.id)
         }
 
 #if DEBUG
@@ -294,7 +287,7 @@ final class AppViewModel: ObservableObject {
         let api = KaliAPIClient(baseURL: baseURL, token: token)
 
         do {
-            _ = try await api.health(timeout: 8)
+            _ = try await api.health(timeout: 6)
             let newStatus = try await api.status()
             let tools = try await api.checkTools(binaries: ToolCatalog.binaries)
             guard generation == connectGeneration else { return }
@@ -320,6 +313,40 @@ final class AppViewModel: ObservableObject {
 
     func reconnect() async {
         await connect(to: selectedProfileID)
+    }
+
+    /// Probes the other preconfigured endpoints in parallel with a short
+    /// timeout and returns the first reachable one, if any.
+    private func findReachableFallbackProfile() async -> ServerProfile? {
+        let selectedID = selectedProfileID
+        let defaultHosts = Set(KaliBuildDefaults.endpoints.compactMap { ServerProfile.normalizeHost($0.host) })
+        let candidates = profiles.filter { profile in
+            guard let host = profile.normalizedHost, defaultHosts.contains(host) else { return false }
+            return profile.id != selectedID && !profile.token.isEmpty && profile.baseURL != nil
+        }
+        guard !candidates.isEmpty else { return nil }
+
+        return await withTaskGroup(of: ServerProfile?.self) { group in
+            for candidate in candidates {
+                group.addTask {
+                    guard let baseURL = candidate.baseURL else { return nil }
+                    let api = KaliAPIClient(baseURL: baseURL, token: candidate.token)
+                    do {
+                        _ = try await api.health(timeout: 5)
+                        return candidate
+                    } catch {
+                        return nil
+                    }
+                }
+            }
+            for await result in group {
+                if let reachable = result {
+                    group.cancelAll()
+                    return reachable
+                }
+            }
+            return nil
+        }
     }
 
     /// Refreshes status and installed-tool information from the bridge.

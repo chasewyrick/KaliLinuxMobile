@@ -206,6 +206,8 @@ jobs:
           if [ -n "${UDID:-}" ]; then
             xcrun simctl spawn "$UDID" log show --last 8m --style compact --predicate 'process == "KaliMobile"' > screenshots/simulator.log 2>&1
             grep -E "error|fault|Terminal|WebSocket|KaliMobile" screenshots/simulator.log | tail -80 || true
+            xcrun simctl spawn "$UDID" log show --last 8m --style compact --info --predicate 'subsystem == "com.chasewyrick.kalilinuxmobile"' > screenshots/terminal-debug.log 2>&1 || true
+            tail -40 screenshots/terminal-debug.log || true
           fi
           if [ -f "$RUNNER_TEMP/kali-test/bridge.pid" ]; then
             kill "$(cat "$RUNNER_TEMP/kali-test/bridge.pid")" 2>/dev/null || true

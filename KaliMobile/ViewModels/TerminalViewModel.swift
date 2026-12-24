@@ -69,6 +69,7 @@ final class TerminalViewModel: NSObject, ObservableObject {
     private var pendingRequest: TerminalRequest?
     private var deliveredRequestID: UUID?
     private var watchdogTask: Task<Void, Never>?
+    private var autoRetryAvailable = true
 
     // MARK: Connection lifecycle
 
@@ -79,6 +80,9 @@ final class TerminalViewModel: NSObject, ObservableObject {
         if identity == activeIdentity, state.isActive {
             pendingClient = client
             return
+        }
+        if !state.isActive {
+            autoRetryAvailable = true
         }
 
         cancelWatchdog()
@@ -105,6 +109,7 @@ final class TerminalViewModel: NSObject, ObservableObject {
     func reconnect(client: KaliAPIClient) {
         logger.info("reconnect requested by user")
         cancelWatchdog()
+        autoRetryAvailable = true
         activeIdentity = nil
         attach(client: client)
     }
@@ -112,6 +117,7 @@ final class TerminalViewModel: NSObject, ObservableObject {
     /// Tears down the terminal when the app disconnects from the bridge.
     func reset() {
         cancelWatchdog()
+        autoRetryAvailable = true
         connectGeneration += 1
         pendingClient = nil
         pendingStart = nil
@@ -251,6 +257,7 @@ final class TerminalViewModel: NSObject, ObservableObject {
             }
         case "ready":
             cancelWatchdog()
+            autoRetryAvailable = true
             state = .ready
             if let message, !message.isEmpty {
                 shellDescription = message
@@ -261,8 +268,19 @@ final class TerminalViewModel: NSObject, ObservableObject {
             state = .closed(message)
             pendingRequest = nil
         case "error":
-            cancelWatchdog()
             let text = message?.isEmpty == false ? message! : "The terminal connection failed."
+            // A stalled WebSocket handshake (for example after the app wakes
+            // up on a different network) gets one fresh ticket and retry.
+            if autoRetryAvailable, text.localizedCaseInsensitiveContains("timed out"),
+               let client = pendingClient {
+                autoRetryAvailable = false
+                logger.info("terminal WebSocket timed out; retrying once with a fresh ticket")
+                cancelWatchdog()
+                activeIdentity = nil
+                attach(client: client)
+                return
+            }
+            cancelWatchdog()
             logger.error("xterm reported an error: \(text, privacy: .public)")
             state = .failed(text)
             pendingRequest = nil
@@ -277,6 +295,13 @@ final class TerminalViewModel: NSObject, ObservableObject {
             try? await Task.sleep(nanoseconds: 12_000_000_000)
             guard !Task.isCancelled, let self, generation == self.connectGeneration else { return }
             if self.state.isConnecting {
+                if self.autoRetryAvailable, let client = self.pendingClient {
+                    self.autoRetryAvailable = false
+                    self.logger.info("terminal watchdog fired; retrying once with a fresh ticket")
+                    self.activeIdentity = nil
+                    self.attach(client: client)
+                    return
+                }
                 self.logger.error("terminal watchdog fired: still connecting after 12 seconds")
                 self.state = .failed("The terminal did not become ready in time. Tap Reconnect to try again.")
             }
@@ -334,6 +359,8 @@ extension TerminalViewModel: WKNavigationDelegate {
         if nsError.domain == NSURLErrorDomain && nsError.code == NSURLErrorCancelled {
             return
         }
+        cancelWatchdog()
+        logger.error("terminal navigation failed: \(error.localizedDescription, privacy: .public)")
         state = .failed("The embedded terminal could not be loaded: \(error.localizedDescription)")
     }
 }

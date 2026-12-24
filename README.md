@@ -276,10 +276,11 @@ Behavior:
 - On first launch after installing such a build, the endpoints become normal
   saved servers (Keychain-backed, editable, deletable) with the shared token.
   The first endpoint is selected automatically and the app tries to connect.
-- If that endpoint is unreachable during launch, the app tries the remaining
-  preconfigured endpoints in order (for example Tailscale → Wi-Fi → Ethernet)
-  and keeps whichever answers. Launch-time health checks time out after 8
-  seconds per endpoint.
+- If that endpoint is unreachable during launch, the app probes the remaining
+  preconfigured endpoints (for example Wi-Fi and Ethernet when Tailscale is off)
+  in parallel and keeps whichever answers first, so failover stays quick. The
+  initial health check times out after 6 seconds and fallback probes after 5
+  seconds.
 - Seeding is one-time per configuration (tracked by a hash marker), so deleting
   a preconfigured server is respected.
 - Without those secrets (forks, local builds), the committed
