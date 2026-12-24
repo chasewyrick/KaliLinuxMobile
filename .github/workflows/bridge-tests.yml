@@ -29,5 +29,8 @@ jobs:
       - name: Byte-compile
         run: python -m py_compile bridge/kali_bridge.py bridge/smoke_test.py
 
+      - name: Check shell scripts
+        run: bash -n scripts/install-kali-deps.sh scripts/setup-kali.sh scripts/make_ipa.sh scripts/smoke_bridge.sh bridge/entrypoint.sh
+
       - name: Run end-to-end smoke test
         run: python bridge/smoke_test.py

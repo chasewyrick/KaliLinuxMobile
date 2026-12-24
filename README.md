@@ -43,6 +43,9 @@ terminal, quick-launch profiles, host status, and installed-tool detection.
   tool profile.
 - Dark Kali-inspired UI with an original app icon and no third-party Swift
   dependencies.
+- **Server provisioning** — the Docker image and installer scripts add Kali
+  category metapackages, explicit packages for every catalog tool, build/runtime
+  and Python libraries, seclists/wordlists, and decompressed `rockyou.txt`.
 - **Unsigned IPA** and **signed TestFlight** GitHub Actions workflows.
 
 ### Tool categories (63 profiles)
@@ -93,8 +96,9 @@ token is generated automatically and stored with mode `600`.
 ## Quick start (Docker)
 
 **Requirements:** Docker Desktop or Docker Engine with Compose v2, an iPhone on
-iOS 17+, and several GB of free disk space. The first build downloads Kali
-rolling and `kali-linux-headless`, so it takes a few minutes.
+iOS 17+, and **10+ GB of free disk space** for the curated default image. The
+first build downloads Kali rolling, the curated tool categories, libraries, and
+wordlists, so it can take a while depending on your connection.
 
 ```bash
 git clone https://github.com/chasewyrick/KaliLinuxMobile.git
@@ -122,17 +126,30 @@ docker compose up -d --build
    uname -a && nmap --version
    ```
 
-4. **Need more tools?** The default image installs `kali-linux-headless`. Add
-   categories or wordlists at build time:
+4. **Need more tools?** The default image already includes the curated arsenal
+   described below. To add everything Kali ships (tens of GB, GUI tools too):
 
    ```bash
-   KALI_PACKAGES="kali-linux-headless kali-tools-web kali-tools-wireless seclists wordlists" \
+   KALI_PACKAGES="kali-linux-everything" docker compose up -d --build
+   ```
+
+   To add just a few extras (toolchains, Ghidra, Wireshark, etc.):
+
+   ```bash
+   KALI_EXTRA_PACKAGES="golang-go cargo default-jre-headless wireshark" \
      docker compose up -d --build
    ```
 
-   You can also `docker compose exec kali sudo apt install ...` for an immediate
-   install, but rebuilding with `KALI_PACKAGES` makes it permanent. Pull to
-   refresh on the Home tab after installing tools.
+   To make the image smaller while keeping every catalog tool:
+
+   ```bash
+   KALI_PACKAGES="kali-linux-headless" docker compose up -d --build
+   ```
+
+   You can also install packages inside the running container for an immediate
+   effect (`docker compose exec kali sudo apt install ...`), but rebuilding with
+   `KALI_PACKAGES` / `KALI_EXTRA_PACKAGES` makes it permanent. Pull to refresh on
+   the Home tab after installing tools.
 
 5. **Stop or reset:**
 
@@ -151,6 +168,74 @@ docker compose up -d --build
 - The bridge is HTTP + token auth. Use it on a trusted LAN or put both devices on
   the same Tailscale tailnet; see [Remote access](#remote-access-with-tailscale).
 
+### Kali server dependencies (libraries, tools, wordlists)
+
+The Docker image is a complete, curated Kali workspace — not just the bridge. The
+default build installs:
+
+- **Kali metapackages:** `kali-linux-headless`,
+  `kali-tools-information-gathering`, `kali-tools-vulnerability`,
+  `kali-tools-web`, `kali-tools-passwords`, `kali-tools-wireless`,
+  `kali-tools-sniffing-spoofing`, `kali-tools-post-exploitation`,
+  `kali-tools-exploitation`, `kali-tools-forensics`,
+  `kali-tools-reverse-engineering`, `kali-tools-reporting`,
+  `kali-tools-fuzzing`, and `kali-tools-crypto-stego`.
+- **Explicit packages for every catalog tool:** `bind9-dnsutils` (`dig`), `whois`,
+  `dnsrecon`, `theharvester`, `amass`, `sublist3r`, `fierce`, `netdiscover`,
+  `netcat-openbsd`, `socat`, `openssh-client`, `openssl`, `iputils-ping`,
+  `traceroute`, `whatweb`, `nikto`, `gobuster`, `ffuf`, `feroxbuster`, `dirb`,
+  `sqlmap`, `wpscan`, `nuclei`, `httpx-toolkit`, `hydra`, `medusa`, `john`,
+  `hashcat`, `crunch`, `cewl`, `fcrackzip`, `metasploit-framework` (`msfconsole`
+  and `msfvenom`), `exploitdb` (`searchsploit`), `enum4linux-ng`, `smbclient`,
+  `netexec`, `bloodhound.py`, `evil-winrm`, `python3-impacket`, `tcpdump`,
+  `tshark`, `bettercap`, `responder`, `ettercap-text-only`, `macchanger`,
+  `aircrack-ng` (`airmon-ng`, `airodump-ng`, `aircrack-ng`), `reaver`, `binwalk`,
+  `foremost`, `libimage-exiftool-perl` (`exiftool`), `steghide`, `sleuthkit`
+  (`fls`), `radare2` (`r2`, `rabin2`), and `binutils` (`objdump`, `strings`).
+- **Build/runtime libraries:** `build-essential`, `gcc`, `g++`, `make`, `cmake`,
+  `pkg-config`, `ruby`, `ruby-dev`, `perl`, `python3-dev`, `libpcap-dev`,
+  `libssl-dev`, `libffi-dev`, `zlib1g-dev`, `libxml2-dev`, `libxslt1-dev`,
+  `libyaml-dev`, `libreadline-dev`, `libsqlite3-dev`, `libncurses-dev`,
+  `libpq-dev`, `libcurl4-openssl-dev`, `libjson-c-dev`,
+  `libnetfilter-queue-dev`, `libnl-3-dev`, and `libnl-genl-3-dev`.
+- **Python libraries:** `requests`, `scapy`, `paramiko`, `cryptography`, `ldap3`,
+  `dnspython`, `netaddr`, `PyYAML`, `beautifulsoup4`, `lxml`, `tqdm`, `rich`,
+  `pwntools`, and `impacket` (via their `python3-*` packages).
+- **CLI utilities:** `git`, `curl`, `wget`, `jq`, `unzip`, `zip`, `tar`, `xz-utils`,
+  `7zip`, `tree`, `tmux`, `screen`, `file`, `less`, `vim-tiny`, `nano`, `procps`,
+  `psmisc`, `lsof`, `strace`, `sudo`, `tini`, `iproute2`, `iputils-ping`, and
+  `net-tools`.
+- **Wordlists and shared files:** `seclists`, `wordlists`, and `dirb`;
+  `/usr/share/wordlists/rockyou.txt.gz` is decompressed to `rockyou.txt`;
+  `/usr/share/wordlists/seclists` links to `/usr/share/seclists`; and
+  `/usr/share/wordlists/dirb` links to `/usr/share/dirb/wordlists` so
+  `/usr/share/wordlists/dirb/common.txt` works out of the box. Paths are made
+  world-readable.
+
+Build-time controls (Dockerfile / Compose):
+
+| Variable | Default | Use |
+|---|---|---|
+| `KALI_PACKAGES` | Curated category metapackages | Set `kali-linux-everything` for all Kali tools, or `kali-linux-headless` for a smaller image |
+| `KALI_EXTRA_PACKAGES` | empty | Extra apt packages, e.g. `golang-go cargo default-jre-headless ghidra` |
+| `KALI_REQUIRED_PACKAGES` | 57 explicit tool/wordlist packages | Set to empty only for a minimal bridge |
+| `KALI_LIBRARY_PACKAGES` | 45 Python/build/runtime packages | Set to `python3 python3-aiohttp python3-pip ca-certificates` only for a minimal bridge |
+
+The same dependency installer works on a running container or host:
+
+```bash
+# Inside the container: add every Kali tool (optional, very large)
+docker compose exec kali sudo bash /opt/kali-mobile/install-kali-deps.sh --profile everything
+
+# Or add optional toolchains/extras to the running container
+docker compose exec kali sudo bash /opt/kali-mobile/install-kali-deps.sh --profile core \
+  --extras "golang-go cargo default-jre-headless"
+```
+
+`nikto` and `wpscan` come from Kali's `non-free` component, which is enabled in
+the official image and default Kali apt sources. Packages were checked against
+the Kali rolling `amd64` and `arm64` package indexes.
+
 ---
 
 ## Install directly on Kali Linux
@@ -166,7 +251,10 @@ bash scripts/setup-kali.sh
 
 The script:
 
-1. installs `python3-aiohttp` and `kali-linux-headless` (skip with `--no-tools`),
+1. runs `scripts/install-kali-deps.sh --profile arsenal`, which installs the
+   curated Kali metapackages, explicit catalog tools, build/runtime and Python
+   libraries, seclists/wordlists, and decompresses `rockyou.txt` (skip with
+   `--no-tools`),
 2. copies the bridge to `~/.local/share/kali-mobile/`,
 3. generates `~/.config/kali-mobile/token` (mode `600`),
 4. creates `~/.local/bin/kali-mobile-bridge`, and
@@ -176,9 +264,19 @@ Options:
 
 ```text
 --port PORT        Bridge port (default 8787)
---no-tools         Install only the bridge and runtime, not kali-linux-headless
---extras "PKGS"    Extra apt packages, e.g. "kali-tools-web seclists wordlists"
+--profile PROFILE  Dependency profile: arsenal (default), core, everything
+--no-tools         Install only the bridge runtime (python3 + aiohttp)
+--extras "PKGS"    Extra apt packages, e.g. "golang-go cargo default-jre-headless"
 --no-service       Do not create/start the systemd user service
+```
+
+You can also run the dependency installer by itself on Kali:
+
+```bash
+sudo bash scripts/install-kali-deps.sh                 # curated arsenal (default)
+sudo bash scripts/install-kali-deps.sh --profile core  # libraries + bridge only
+sudo bash scripts/install-kali-deps.sh --profile everything  # all Kali tools (very large)
+sudo bash scripts/install-kali-deps.sh --extras "golang-go cargo default-jre-headless"
 ```
 
 Useful service commands:
@@ -193,6 +291,7 @@ Manual run without systemd:
 
 ```bash
 sudo apt install -y python3-aiohttp
+sudo bash scripts/install-kali-deps.sh   # optional: full tool/library/wordlist dependencies
 python3 bridge/kali_bridge.py --host 0.0.0.0 --port 8787
 ```
 
@@ -258,10 +357,13 @@ Some tools are interactive (`msfconsole`, `radare2`, `bettercap`, `ssh`,
   suspended or a shell exits, tap **Reconnect** (or launch a tool) to start a
   new shell.
 
-**Wordlists:** Kali ships `rockyou.txt.gz` compressed. On a host install run
-`sudo gunzip /usr/share/wordlists/rockyou.txt.gz`; in Docker run
-`docker compose exec kali sudo gunzip /usr/share/wordlists/rockyou.txt.gz`.
-Install `wordlists` and `seclists` with apt if their directories are missing.
+**Wordlists:** the Docker image, `setup-kali.sh`, and `install-kali-deps.sh`
+install `seclists`, `wordlists`, and `dirb`, decompress `rockyou.txt.gz` to
+`/usr/share/wordlists/rockyou.txt`, and create the standard
+`/usr/share/wordlists/seclists` and `/usr/share/wordlists/dirb` links. If you
+installed tools manually without those scripts, run
+`sudo gunzip /usr/share/wordlists/rockyou.txt.gz` and install
+`seclists`, `wordlists`, and `dirb` with apt.
 
 ### Preconfigured lab defaults (build-time)
 
@@ -433,6 +535,7 @@ KaliLinuxMobile/
 │   ├── entrypoint.sh                # container entrypoint (token + exec bridge)
 │   └── requirements.txt             # aiohttp
 ├── scripts/
+│   ├── install-kali-deps.sh         # tools, libraries, Python libs, wordlists
 │   ├── setup-kali.sh                # host installer + systemd user service
 │   ├── setup-windows-bridge.ps1     # optional Windows ConPTY host + autostart
 │   ├── make_ipa.sh                  # local unsigned IPA build

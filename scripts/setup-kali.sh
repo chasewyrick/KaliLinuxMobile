@@ -6,32 +6,41 @@
 #
 # Options:
 #   --port PORT        Bridge port (default: 8787)
-#   --no-tools         Do not install kali-linux-headless; only install the bridge
-#   --extras "PKGS"    Extra apt packages to install (for example "kali-tools-web seclists")
+#   --profile PROFILE  Dependency profile passed to install-kali-deps.sh:
+#                      arsenal (default), core, or everything
+#   --no-tools         Skip tools/libraries/wordlists; install only the bridge runtime
+#   --extras "PKGS"    Extra apt packages to install (for example "golang-go cargo")
 #   --no-service       Do not create or start the systemd user service
 #   -h, --help         Show this help
 #
 # The bridge is installed under ~/.local/share/kali-mobile, the token is stored
 # at ~/.config/kali-mobile/token (mode 600), and the systemd user unit is named
-# kali-mobile-bridge.service.
+# kali-mobile-bridge.service. Tool dependencies are installed by
+# scripts/install-kali-deps.sh.
 set -euo pipefail
 
 PORT=8787
+PROFILE="arsenal"
 INSTALL_TOOLS=1
 EXTRAS=""
 NO_SERVICE=0
 
 usage() {
     cat <<'EOF'
-Install the Kali Mobile Bridge on this Kali Linux host.
+Install the Kali Mobile Bridge and its server-side dependencies on Kali Linux.
 
 Usage:
   bash scripts/setup-kali.sh [options]
 
 Options:
   --port PORT        Bridge port (default: 8787)
-  --no-tools         Skip kali-linux-headless; install only the bridge and runtime
-  --extras "PKGS"    Extra apt packages to install (for example "kali-tools-web seclists")
+  --profile PROFILE  Dependency profile: arsenal (default), core, everything
+                       arsenal    = headless Kali + curated tool categories,
+                                    catalog tools, libraries, Python libs, wordlists
+                       core       = runtime libraries + bridge dependency only
+                       everything = kali-linux-everything (all tools, GUI included)
+  --no-tools         Install only the bridge runtime, not tools/libraries/wordlists
+  --extras "PKGS"    Extra apt packages to install (for example "golang-go cargo")
   --no-service       Do not create or start the systemd user service
   -h, --help         Show this help
 
@@ -50,6 +59,14 @@ while [[ $# -gt 0 ]]; do
             ;;
         --port=*)
             PORT="${1#*=}"
+            shift
+            ;;
+        --profile)
+            PROFILE="${2:?--profile needs a value}"
+            shift 2
+            ;;
+        --profile=*)
+            PROFILE="${1#*=}"
             shift
             ;;
         --no-tools)
@@ -85,6 +102,14 @@ if ! [[ "$PORT" =~ ^[0-9]+$ ]] || (( PORT < 1 || PORT > 65535 )); then
     exit 1
 fi
 
+case "$PROFILE" in
+    core|arsenal|everything) ;;
+    *)
+        echo "error: --profile must be core, arsenal or everything (got: $PROFILE)." >&2
+        exit 1
+        ;;
+esac
+
 # Running "sudo bash setup-kali.sh" should still install for the real user so
 # the systemd --user service works. Re-exec once as that user.
 if [[ "${EUID}" -eq 0 && -n "${SUDO_USER:-}" && "${SUDO_USER}" != "root" ]]; then
@@ -118,30 +143,30 @@ if [[ ! -f "$BRIDGE_SRC" ]]; then
     exit 1
 fi
 
-IS_KALI=0
-if [[ -r /etc/os-release ]] && grep -qi 'kali' /etc/os-release; then
-    IS_KALI=1
-fi
-
-PACKAGES="python3 python3-aiohttp ca-certificates"
+DEPS_SCRIPT="$REPO_DIR/scripts/install-kali-deps.sh"
 if [[ "$INSTALL_TOOLS" -eq 1 ]]; then
-    if [[ "$IS_KALI" -eq 1 ]]; then
-        PACKAGES="$PACKAGES kali-linux-headless"
-    else
-        echo "warning: this host does not identify as Kali Linux; skipping kali-linux-headless."
-        echo "         Install your distro's security tool packages manually, or use Kali in Docker."
+    if [[ ! -f "$DEPS_SCRIPT" ]]; then
+        echo "error: scripts/install-kali-deps.sh was not found. Run this from a full clone of KaliLinuxMobile." >&2
+        exit 1
     fi
+    DEPS_ARGS=(--profile "$PROFILE")
+    if [[ -n "$EXTRAS" ]]; then
+        DEPS_ARGS+=(--extras "$EXTRAS")
+    fi
+    echo "==> Installing Kali tools, libraries and wordlists (profile: $PROFILE)"
+    bash "$DEPS_SCRIPT" "${DEPS_ARGS[@]}"
+else
+    echo "==> Installing bridge runtime only (python3 + aiohttp)"
+    RUNTIME_PACKAGES=(python3 python3-aiohttp ca-certificates)
+    if [[ -n "$EXTRAS" ]]; then
+        # Word splitting is intentional for the package list.
+        # shellcheck disable=SC2206
+        EXTRA_PACKAGES=($EXTRAS)
+        RUNTIME_PACKAGES+=("${EXTRA_PACKAGES[@]}")
+    fi
+    $SUDO apt-get update
+    $SUDO env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "${RUNTIME_PACKAGES[@]}"
 fi
-if [[ -n "$EXTRAS" ]]; then
-    PACKAGES="$PACKAGES $EXTRAS"
-fi
-
-echo "==> Installing packages: $PACKAGES"
-# Word splitting is intentional for the package list.
-# shellcheck disable=SC2086
-$SUDO apt-get update
-# shellcheck disable=SC2086
-$SUDO DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends $PACKAGES
 
 echo "==> Installing Kali Mobile Bridge files"
 INSTALL_DIR="$RUN_HOME/.local/share/kali-mobile"

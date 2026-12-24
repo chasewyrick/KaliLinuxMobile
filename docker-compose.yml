@@ -4,9 +4,11 @@ services:
       context: .
       dockerfile: Dockerfile
       args:
-        # Override to install more Kali metapackages or tools, e.g.:
-        #   KALI_PACKAGES="kali-linux-headless kali-tools-web seclists wordlists"
-        KALI_PACKAGES: ${KALI_PACKAGES:-kali-linux-headless}
+        # Default: curated category metapackages + explicit catalog tools +
+        # build/runtime libraries + seclists/wordlists/rockyou (several GB).
+        KALI_PACKAGES: "${KALI_PACKAGES:-kali-linux-headless kali-tools-information-gathering kali-tools-vulnerability kali-tools-web kali-tools-passwords kali-tools-wireless kali-tools-sniffing-spoofing kali-tools-post-exploitation kali-tools-exploitation kali-tools-forensics kali-tools-reverse-engineering kali-tools-reporting kali-tools-fuzzing kali-tools-crypto-stego}"
+        # Optional extra apt packages, e.g. "golang-go cargo default-jre-headless".
+        KALI_EXTRA_PACKAGES: "${KALI_EXTRA_PACKAGES:-}"
     image: kali-linux-mobile:latest
     container_name: kali-mobile
     hostname: kali
