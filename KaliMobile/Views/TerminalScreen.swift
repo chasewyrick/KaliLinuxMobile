@@ -4,6 +4,7 @@ struct TerminalScreen: View {
     @EnvironmentObject private var app: AppViewModel
     @StateObject private var terminal = TerminalViewModel()
     @State private var overlayDismissed = false
+    @State private var isVisible = false
 
     private struct AccessoryKey: Identifiable {
         let label: String
@@ -44,9 +45,26 @@ struct TerminalScreen: View {
             }
         }
         .onAppear {
+            guard app.selectedTab == .terminal else { return }
+            isVisible = true
             syncSession(force: false)
         }
+        .onDisappear {
+            isVisible = false
+        }
+        .onChange(of: app.selectedTab) { _, newTab in
+            if newTab == .terminal {
+                isVisible = true
+                syncSession(force: false)
+            } else {
+                isVisible = false
+            }
+        }
         .onChange(of: app.terminalEpoch) { _, _ in
+            // TabView keeps off-screen tabs alive. Only attach the terminal
+            // when this tab is actually selected, otherwise every app launch
+            // would start a hidden WebView load and watchdog cycle.
+            guard isVisible, app.selectedTab == .terminal else { return }
             syncSession(force: true)
         }
         .onChange(of: app.connectionState) { _, newState in

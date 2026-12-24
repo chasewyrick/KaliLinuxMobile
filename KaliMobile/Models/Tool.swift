@@ -256,6 +256,14 @@ enum CommandBuilder {
             .replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
             .trimmingCharacters(in: .whitespaces)
 
+        // Validate placeholders on the template, before user values are
+        // inserted. Extra arguments (for example awk programs or JSON payloads)
+        // may legitimately contain braces and must not be mistaken for fields.
+        let knownKeys = Set(tool.parameters.map(\.key))
+        if let unknown = placeholderNames(in: template).first(where: { !knownKeys.contains($0) }) {
+            throw CommandBuildError.invalid("This tool has an unresolved field in its command template: {\(unknown)}.")
+        }
+
         for parameter in tool.parameters {
             let raw = resolved[parameter.key] ?? ""
             guard !raw.isEmpty else { continue }
@@ -276,9 +284,17 @@ enum CommandBuilder {
             }
         }
 
-        if command.range(of: "\\{[A-Za-z_][A-Za-z0-9_]*\\}", options: .regularExpression) != nil {
-            throw CommandBuildError.invalid("This tool has an unresolved field in its command template.")
-        }
         return command
+    }
+
+    private static func placeholderNames(in text: String) -> [String] {
+        guard let regex = try? NSRegularExpression(pattern: "\\{([A-Za-z_][A-Za-z0-9_]*)\\}") else {
+            return []
+        }
+        let fullRange = NSRange(text.startIndex..<text.endIndex, in: text)
+        return regex.matches(in: text, range: fullRange).compactMap { match in
+            guard let range = Range(match.range(at: 1), in: text) else { return nil }
+            return String(text[range])
+        }
     }
 }
