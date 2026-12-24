@@ -1,0 +1,33 @@
+name: Bridge Tests
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'bridge/**'
+      - '.github/workflows/bridge-tests.yml'
+  pull_request:
+    paths:
+      - 'bridge/**'
+  workflow_dispatch:
+
+jobs:
+  smoke-test:
+    name: Bridge smoke test (real PTY)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install bridge dependency
+        run: python -m pip install -r bridge/requirements.txt
+
+      - name: Byte-compile
+        run: python -m py_compile bridge/kali_bridge.py bridge/smoke_test.py
+
+      - name: Run end-to-end smoke test
+        run: python bridge/smoke_test.py
