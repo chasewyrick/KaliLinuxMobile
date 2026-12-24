@@ -180,7 +180,9 @@ jobs:
           xcrun simctl io "$UDID" screenshot screenshots/06-servers.png
 
           # 7. Live interactive terminal, with a command injected by the app.
-          launch terminal 10 "uname -a; echo; echo 'Kali Linux Mobile :: interactive PTY test'; echo; echo 'hello from xterm.js'" ""
+          #    Allow 17 seconds so the one-shot watchdog reload/retry can finish
+          #    if WebKit's first local page load is slow on a busy CI runner.
+          launch terminal 17 "uname -a; echo; echo 'Kali Linux Mobile :: interactive PTY test'; echo; echo 'hello from xterm.js'" ""
           xcrun simctl io "$UDID" screenshot screenshots/07-terminal.png
           xcrun simctl terminate "$UDID" com.chasewyrick.kalilinuxmobile >/dev/null 2>&1 || true
           sleep 1

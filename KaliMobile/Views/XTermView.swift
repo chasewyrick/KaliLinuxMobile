@@ -28,6 +28,7 @@ struct XTermView: UIViewRepresentable {
         model.register(webView: webView)
 
         if let url = TerminalResourceLocator.terminalHTMLURL() {
+            model.logTerminalPageLoad()
             webView.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
         } else {
             Task { @MainActor in

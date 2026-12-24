@@ -112,6 +112,7 @@ final class TerminalViewModel: NSObject, ObservableObject {
         autoRetryAvailable = true
         activeIdentity = nil
         attach(client: client)
+        reloadTerminalPageIfNeeded()
     }
 
     /// Tears down the terminal when the app disconnects from the bridge.
@@ -130,6 +131,10 @@ final class TerminalViewModel: NSObject, ObservableObject {
 
     func register(webView: WKWebView) {
         self.webView = webView
+    }
+
+    func logTerminalPageLoad() {
+        logger.info("loading embedded terminal page")
     }
 
     func handleMissingTerminalResource() {
@@ -297,15 +302,29 @@ final class TerminalViewModel: NSObject, ObservableObject {
             if self.state.isConnecting {
                 if self.autoRetryAvailable, let client = self.pendingClient {
                     self.autoRetryAvailable = false
-                    self.logger.info("terminal watchdog fired; retrying once with a fresh ticket")
                     self.activeIdentity = nil
-                    self.attach(client: client)
+                    if self.isWebViewLoaded {
+                        self.logger.info("terminal watchdog fired; retrying once with a fresh ticket")
+                        self.attach(client: client)
+                    } else {
+                        self.logger.info("terminal watchdog fired while the page was still loading; reloading it and retrying once")
+                        self.attach(client: client)
+                        self.reloadTerminalPageIfNeeded()
+                    }
                     return
                 }
-                self.logger.error("terminal watchdog fired: still connecting after 12 seconds")
+                self.logger.error("terminal watchdog fired: still connecting after 24 seconds")
                 self.state = .failed("The terminal did not become ready in time. Tap Reconnect to try again.")
             }
         }
+    }
+
+    /// Reloads the bundled terminal page when a previous load stalled or
+    /// failed. A pending start registered by attach() will run on didFinish.
+    private func reloadTerminalPageIfNeeded() {
+        guard !isWebViewLoaded, let webView, let url = TerminalResourceLocator.terminalHTMLURL() else { return }
+        logger.info("loading embedded terminal page")
+        webView.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
     }
 
     private func cancelWatchdog() {
