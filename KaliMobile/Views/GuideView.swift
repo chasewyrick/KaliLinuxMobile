@@ -159,8 +159,8 @@ struct GuideView: View {
         GuideStep(number: "2", title: "Copy the access token") {
             GuideParagraph("The bridge generates a random token on first start and keeps it in the kali-mobile-data volume. Read it with:")
             GuideCodeBlock(command: "docker compose exec kali cat /data/token")
-            GuideParagraph("You can also see it in the first-run logs:")
-            GuideCodeBlock(command: "docker compose logs kali")
+            GuideParagraph("To confirm the container started and see the bridge banner, check its logs:")
+            GuideCodeBlock(command: "docker compose logs kali | head -n 20")
         }
 
         GuideStep(number: "3", title: "Find your Kali address") {

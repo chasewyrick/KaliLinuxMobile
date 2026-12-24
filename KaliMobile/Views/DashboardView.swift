@@ -357,7 +357,7 @@ struct DashboardView: View {
             stepRow(
                 number: "2",
                 title: "Copy the bridge address and token",
-                text: "Docker prints the token the first time it starts. With Docker Desktop, run: docker compose exec kali cat /data/token"
+                text: "Docker creates the token the first time it starts. Read it with: docker compose exec kali cat /data/token"
             )
             stepRow(
                 number: "3",

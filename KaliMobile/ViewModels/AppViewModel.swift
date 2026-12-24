@@ -225,15 +225,19 @@ final class AppViewModel: ObservableObject {
         guard !bootstrapDone else { return }
         bootstrapDone = true
         guard authorizationAccepted, currentProfile != nil else { return }
+        let initialSelection = selectedProfileID
         await connect()
 
         // If the selected lab profile is unreachable, probe the other
         // preconfigured endpoints (for example Wi-Fi and Ethernet when
         // Tailscale is off) concurrently and connect to the first one that
         // answers. This keeps failover quick instead of waiting on each
-        // unreachable address in turn.
-        if !isConnected, !KaliBuildDefaults.endpoints.isEmpty,
-           let fallback = await findReachableFallbackProfile() {
+        // unreachable address in turn. Skip failover if the user picked a
+        // different server or started another connection in the meantime.
+        if !isConnected, !connectionState.isConnecting, selectedProfileID == initialSelection,
+           !KaliBuildDefaults.endpoints.isEmpty,
+           let fallback = await findReachableFallbackProfile(),
+           !isConnected, !connectionState.isConnecting, selectedProfileID == initialSelection {
             await connect(to: fallback.id)
         }
 

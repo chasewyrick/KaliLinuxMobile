@@ -102,7 +102,9 @@ cd KaliLinuxMobile
 docker compose up -d --build
 ```
 
-1. **Read the token** (also printed in the first-run logs):
+1. **Read the token.** The container creates it on first start and keeps it in
+   the `kali-mobile-data` volume; the first-run banner in `docker compose logs
+   kali` explains where it is, and this command prints it:
 
    ```bash
    docker compose exec kali cat /data/token
