@@ -249,10 +249,12 @@ APP_JS = r"""
           notify('closed', 'The shell session ended (exit ' + code + ').');
         } else if (message.type === 'error') {
           var text = message.message || 'Terminal error';
+          hadError = true;
           if (term) {
             term.writeln('');
-            term.writeln('\x1b[38;5;203m[' + text + ']\x1b[0m');
+            term.writeln('\x1b[38;5;203m[terminal error: ' + text + ']\x1b[0m');
           }
+          notify('error', text);
         }
         return;
       }

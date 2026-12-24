@@ -265,7 +265,10 @@ def _authorized(request: web.Request, state: BridgeState) -> bool:
     if not header.lower().startswith("bearer "):
         return False
     supplied = header[7:].strip()
-    return bool(supplied) and hmac.compare_digest(supplied, state.token)
+    if not supplied:
+        return False
+    # Compare bytes so unusual non-ASCII header values cannot raise TypeError.
+    return hmac.compare_digest(supplied.encode("utf-8", "replace"), state.token.encode("utf-8"))
 
 
 def _unauthorized() -> web.Response:

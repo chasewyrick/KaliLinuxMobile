@@ -6,6 +6,16 @@ struct ToolsView: View {
     @State private var selectedCategory: ToolCategory?
     @State private var selectedTool: Tool?
 
+    init() {
+#if DEBUG
+        // Debug-only hook for simulator screenshots of a specific tool sheet.
+        if let toolID = ProcessInfo.processInfo.environment["KALI_UI_TEST_TOOL_ID"],
+           let tool = ToolCatalog.tool(id: toolID) {
+            _selectedTool = State(initialValue: tool)
+        }
+#endif
+    }
+
     private struct ToolGroup: Identifiable {
         let category: ToolCategory
         let tools: [Tool]

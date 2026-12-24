@@ -1,0 +1,176 @@
+name: iOS Simulator Smoke Test
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-ui-smoke-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  simulator-smoke:
+    name: Build, launch and screenshot the app in the iOS Simulator
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Select latest available Xcode
+        run: |
+          find /Applications -maxdepth 1 -name 'Xcode*.app' -print 2>/dev/null | sort -V || true
+          LATEST_XCODE=$(find /Applications -maxdepth 1 -name 'Xcode*.app' -print 2>/dev/null | sort -V | tail -1 || true)
+          if [ -n "$LATEST_XCODE" ]; then
+            echo "Selecting: $LATEST_XCODE"
+            sudo xcode-select -s "$LATEST_XCODE"
+          fi
+          xcodebuild -version
+          xcrun simctl list runtimes
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install bridge dependency
+        run: python -m pip install -r bridge/requirements.txt
+
+      - name: Start local Kali Mobile Bridge for the simulator
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/kali-test"
+          export KALI_MOBILE_TOKEN_FILE="$RUNNER_TEMP/kali-test/token"
+          nohup python bridge/kali_bridge.py --host 127.0.0.1 --port 8787 > "$RUNNER_TEMP/kali-test/bridge.log" 2>&1 &
+          echo $! > "$RUNNER_TEMP/kali-test/bridge.pid"
+          for i in $(seq 1 40); do
+            if curl -fsS http://127.0.0.1:8787/ >/dev/null 2>&1; then
+              echo "Bridge is up."
+              break
+            fi
+            sleep 0.5
+          done
+          curl -fsS http://127.0.0.1:8787/
+          test -s "$KALI_MOBILE_TOKEN_FILE"
+
+      - name: Pick an available iPhone simulator
+        id: simulator
+        run: |
+          set -euo pipefail
+          UDID=$(xcrun simctl list devices available -j | python3 -c '
+          import json, sys
+          data = json.load(sys.stdin)
+          candidates = []
+          for runtime, devices in data.get("devices", {}).items():
+              if "iOS" not in runtime:
+                  continue
+              for device in devices:
+                  if device.get("isAvailable") and device.get("name", "").startswith("iPhone"):
+                      candidates.append((runtime, device["name"], device["udid"]))
+          if not candidates:
+              raise SystemExit("No available iPhone simulator found")
+          candidates.sort(reverse=True)
+          print(candidates[0][2])
+          ')
+          echo "Simulator UDID: $UDID"
+          echo "udid=$UDID" >> "$GITHUB_OUTPUT"
+          xcrun simctl boot "$UDID" 2>/dev/null || true
+          xcrun simctl bootstatus "$UDID" -b
+
+      - name: Build Debug app for the simulator
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -project KaliMobile.xcodeproj \
+            -scheme KaliMobile \
+            -configuration Debug \
+            -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath build/simulator \
+            CODE_SIGNING_ALLOWED=NO \
+            build
+
+      - name: Launch and capture screenshots
+        env:
+          UDID: ${{ steps.simulator.outputs.udid }}
+        run: |
+          set -euo pipefail
+          TOKEN="$(cat "$RUNNER_TEMP/kali-test/token")"
+          APP="build/simulator/Build/Products/Debug-iphonesimulator/KaliMobile.app"
+          test -d "$APP"
+          mkdir -p screenshots
+          xcrun simctl install "$UDID" "$APP"
+
+          launch() {
+            xcrun simctl terminate "$UDID" com.chasewyrick.kalilinuxmobile >/dev/null 2>&1 || true
+            sleep 1
+            env \
+              SIMCTL_CHILD_KALI_UI_TEST_BRIDGE_URL="http://127.0.0.1:8787" \
+              SIMCTL_CHILD_KALI_UI_TEST_TOKEN="$TOKEN" \
+              SIMCTL_CHILD_KALI_UI_TEST_TAB="${1:-dashboard}" \
+              SIMCTL_CHILD_KALI_UI_TEST_COMMAND="${3:-}" \
+              SIMCTL_CHILD_KALI_UI_TEST_TOOL_ID="${4:-}" \
+              SIMCTL_CHILD_KALI_UI_TEST_ACCEPTED="${5:-1}" \
+              xcrun simctl launch "$UDID" com.chasewyrick.kalilinuxmobile >/dev/null
+            sleep "$2"
+          }
+
+          # 1. First-run authorized-use gate.
+          launch dashboard 3 "" "" 0
+          xcrun simctl io "$UDID" screenshot screenshots/01-authorization.png
+
+          # 2. Connected dashboard.
+          launch dashboard 7
+          xcrun simctl io "$UDID" screenshot screenshots/02-dashboard.png
+
+          # 3. Tools list with live installed/missing badges.
+          launch tools 6
+          xcrun simctl io "$UDID" screenshot screenshots/03-tools.png
+
+          # 4. Tool detail sheet for nmap.
+          launch tools 5 "" nmap
+          xcrun simctl io "$UDID" screenshot screenshots/04-tool-detail.png
+
+          # 5. Setup guide.
+          launch guide 4
+          xcrun simctl io "$UDID" screenshot screenshots/05-guide.png
+
+          # 6. Servers & settings.
+          launch settings 5
+          xcrun simctl io "$UDID" screenshot screenshots/06-servers.png
+
+          # 7. Live interactive terminal, with a command injected by the app.
+          launch terminal 10 "uname -a; echo; echo 'Kali Linux Mobile :: interactive PTY test'; echo; echo 'hello from xterm.js'" ""
+          xcrun simctl io "$UDID" screenshot screenshots/07-terminal.png
+
+          xcrun simctl terminate "$UDID" com.chasewyrick.kalilinuxmobile >/dev/null 2>&1 || true
+          ls -lh screenshots
+
+      - name: Collect simulator and bridge logs
+        if: always()
+        env:
+          UDID: ${{ steps.simulator.outputs.udid }}
+        run: |
+          set +e
+          mkdir -p screenshots
+          if [ -f "$RUNNER_TEMP/kali-test/bridge.log" ]; then
+            cp "$RUNNER_TEMP/kali-test/bridge.log" screenshots/bridge.log
+          fi
+          if [ -n "${UDID:-}" ]; then
+            xcrun simctl spawn "$UDID" log show --last 8m --style compact --predicate 'process == "KaliMobile"' > screenshots/simulator.log 2>&1
+            grep -E "error|fault|Terminal|WebSocket|KaliMobile" screenshots/simulator.log | tail -80 || true
+          fi
+          if [ -f "$RUNNER_TEMP/kali-test/bridge.pid" ]; then
+            kill "$(cat "$RUNNER_TEMP/kali-test/bridge.pid")" 2>/dev/null || true
+          fi
+
+      - name: Upload screenshots and logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-simulator-screenshots
+          path: screenshots/
+          if-no-files-found: warn
+          retention-days: 30

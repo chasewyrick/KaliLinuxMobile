@@ -1,7 +1,7 @@
 import Foundation
 import Combine
 
-enum AppTab: Hashable {
+enum AppTab: String, Hashable {
     case dashboard
     case terminal
     case tools
@@ -86,6 +86,20 @@ final class AppViewModel: ObservableObject {
     // MARK: Init
 
     init() {
+#if DEBUG
+        // Debug-only hook used by the simulator screenshot job. It is compiled
+        // out of Release/TestFlight builds and bypasses the Keychain entirely.
+        if let overrides = Self.uiTestOverrides() {
+            self.authorizationAccepted = overrides.accepted
+            self.profiles = overrides.profiles
+            self.selectedProfileID = overrides.selectedProfileID
+            self.storageError = nil
+            self.lastConnectedAt = nil
+            self.selectedTab = overrides.tab
+            return
+        }
+#endif
+
         let defaults = UserDefaults.standard
         let accepted = defaults.bool(forKey: StorageKeys.accepted)
 
@@ -168,6 +182,16 @@ final class AppViewModel: ObservableObject {
         bootstrapDone = true
         guard authorizationAccepted, currentProfile != nil else { return }
         await connect()
+
+#if DEBUG
+        // Debug-only: optionally queue a command so simulator screenshots can
+        // show the live xterm.js PTY session.
+        if connectionState.isConnected, terminalRequest == nil,
+           let command = ProcessInfo.processInfo.environment["KALI_UI_TEST_COMMAND"],
+           !command.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            launchInTerminal(command: command)
+        }
+#endif
     }
 
     // MARK: Connection
@@ -376,3 +400,36 @@ final class AppViewModel: ObservableObject {
         }
     }
 }
+
+#if DEBUG
+extension AppViewModel {
+    struct UITestOverrides {
+        let accepted: Bool
+        let profiles: [ServerProfile]
+        let selectedProfileID: UUID?
+        let tab: AppTab
+    }
+
+    /// Reads simulator-test configuration from the environment. Returns nil in
+    /// normal Debug runs, so regular development and TestFlight behavior is
+    /// unchanged unless the KALI_UI_TEST_BRIDGE_URL variable is set.
+    static func uiTestOverrides() -> UITestOverrides? {
+        let environment = ProcessInfo.processInfo.environment
+        guard let rawURL = environment["KALI_UI_TEST_BRIDGE_URL"],
+              !rawURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return nil
+        }
+        let token = environment["KALI_UI_TEST_TOKEN"] ?? ""
+        let name = environment["KALI_UI_TEST_NAME"] ?? "Lab Kali"
+        let profile = ServerProfile(name: name, host: rawURL, token: token)
+        let tab = AppTab(rawValue: (environment["KALI_UI_TEST_TAB"] ?? "dashboard").lowercased()) ?? .dashboard
+        let accepted = (environment["KALI_UI_TEST_ACCEPTED"] ?? "1") != "0"
+        return UITestOverrides(
+            accepted: accepted,
+            profiles: [profile],
+            selectedProfileID: profile.id,
+            tab: tab
+        )
+    }
+}
+#endif

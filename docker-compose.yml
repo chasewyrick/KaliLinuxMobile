@@ -1,0 +1,32 @@
+services:
+  kali:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        # Override to install more Kali metapackages or tools, e.g.:
+        #   KALI_PACKAGES="kali-linux-headless kali-tools-web seclists wordlists"
+        KALI_PACKAGES: ${KALI_PACKAGES:-kali-linux-headless}
+    image: kali-linux-mobile:latest
+    container_name: kali-mobile
+    hostname: kali
+    ports:
+      - "${KALI_MOBILE_PORT:-8787}:8787"
+    environment:
+      KALI_MOBILE_HOST: 0.0.0.0
+      KALI_MOBILE_PORT: 8787
+      KALI_MOBILE_TOKEN_FILE: /data/token
+    volumes:
+      - kali-mobile-data:/data
+    restart: unless-stopped
+    # Wireless monitor mode, ARP spoofing, and raw-packet labs need extra
+    # capabilities and usually a real adapter. For those labs, run the bridge
+    # directly on a Kali machine instead of Docker Desktop.
+    # cap_add:
+    #   - NET_ADMIN
+    #   - NET_RAW
+    stop_grace_period: 15s
+
+volumes:
+  kali-mobile-data:
+    name: kali-mobile-data
